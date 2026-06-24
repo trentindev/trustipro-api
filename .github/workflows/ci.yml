@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+
+jobs:
+  quality:
+    name: Qualité — lint et tests
+    runs-on: ubuntu-latest
+    env:
+      POSTGRES_USER: ${{ secrets.POSTGRES_USER }}
+      POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+      POSTGRES_DB: ${{ secrets.POSTGRES_DB }}
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Installer Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Installer les dépendances
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Copier le fichier d'environnement
+        run: cp .env.dist .env
+
+      - name: Tests (dans Docker)
+        run: docker compose run --rm app npm test
+
+      - name: Publier le rapport de tests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: rapport-tests
+          path: coverage/
+          retention-days: 7
+          if-no-files-found: warn
+
+  build:
+    name: Construction de l'image Docker
+    needs: quality
+    runs-on: ubuntu-latest
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Calculer le tag (SHA court)
+        id: vars
+        run: echo "sha_short=$(git rev-parse --short HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Construire l'image de production
+        run: docker build -t trustipro-api:${{ steps.vars.outputs.sha_short }} .
+
+      - name: Vérifier la taille de l'image
+        run: docker images trustipro-api:${{ steps.vars.outputs.sha_short }}
+
+  deploy:
+    name: Déploiement (simulation)
+    needs: build
+    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Récupérer le code
+        uses: actions/checkout@v4
+
+      - name: Rendre deploy.sh exécutable
+        run: chmod +x deploy.sh
+
+      - name: Exécuter le déploiement simulé
+        run: ./deploy.sh
+
+      - name: Publier le journal de déploiement
+        uses: actions/upload-artifact@v4
+        with:
+          name: deploy-log
+          path: deploy.log
